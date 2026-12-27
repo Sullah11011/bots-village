@@ -1,0 +1,248 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role { USER ADMIN }
+enum BotStatus { ONLINE OFFLINE WORKING }
+enum Provider { OPENAI ANTHROPIC HUGGINGFACE DEMO }
+enum MessageRole { USER ASSISTANT SYSTEM }
+enum Priority { LOW MEDIUM HIGH URGENT }
+enum TaskStatus { PENDING RUNNING AWAITING_APPROVAL COMPLETED FAILED CANCELLED }
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         Role     @default(USER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  bots          Bot[]
+  conversations Conversation[]
+  tasks         Task[]
+  memories      BotMemory[]
+  documents     KnowledgeDocument[]
+  apiConfigs    APIConfiguration[]
+  usage         UsageAnalytics[]
+  auditLogs     AuditLog[]
+}
+
+model BotCategory {
+  id          String @id @default(cuid())
+  slug        String @unique
+  name        String
+  description String
+  bots        Bot[]
+}
+
+model Bot {
+  id           String    @id @default(cuid())
+  slug         String    @unique
+  name         String
+  /// Short role label shown under the name, e.g. "Python Developer".
+  title        String    @default("")
+  description  String
+  personality  String
+  systemPrompt String
+  provider     Provider  @default(ANTHROPIC)
+  model        String
+  skills       String[]
+  capabilities String[]
+  avatarColor  String    @default("#8b5cf6")
+  status       BotStatus @default(ONLINE)
+  isBuiltIn    Boolean   @default(false)
+  isPublic     Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  /// Null for built-in marketplace bots.
+  ownerId      String?
+  owner        User?              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  categoryId   String?
+  category     BotCategory?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  apiConfigId  String?
+  apiConfig    APIConfiguration?  @relation(fields: [apiConfigId], references: [id], onDelete: SetNull)
+
+  conversations Conversation[]
+  assignments   TaskAssignment[]
+  executions    AgentExecution[]
+  memories      BotMemory[]
+  documents     KnowledgeDocument[]
+  usage         UsageAnalytics[]
+
+  @@index([ownerId])
+  @@index([categoryId])
+}
+
+model Conversation {
+  id        String   @id @default(cuid())
+  title     String   @default("New chat")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  botId     String
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  messages  Message[]
+
+  @@index([userId, updatedAt])
+}
+
+model Message {
+  id             String      @id @default(cuid())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           MessageRole
+  content        String
+  /// True when the reply came from demo mode, never from a real model.
+  isDemo         Boolean     @default(false)
+  tokensIn       Int         @default(0)
+  tokensOut      Int         @default(0)
+  createdAt      DateTime    @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  title       String
+  description String
+  priority    Priority   @default(MEDIUM)
+  status      TaskStatus @default(PENDING)
+  progress    Int        @default(0)
+  deadline    DateTime?
+  error       String?
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  completedAt DateTime?
+
+  assignments TaskAssignment[]
+  executions  AgentExecution[]
+
+  @@index([userId, status])
+}
+
+model TaskAssignment {
+  id          String     @id @default(cuid())
+  taskId      String
+  task        Task       @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  botId       String
+  bot         Bot        @relation(fields: [botId], references: [id], onDelete: Cascade)
+  instruction String
+  position    Int        @default(0)
+  status      TaskStatus @default(PENDING)
+  output      String?
+  createdAt   DateTime   @default(now())
+
+  executions AgentExecution[]
+
+  @@index([taskId])
+}
+
+model AgentExecution {
+  id           String          @id @default(cuid())
+  taskId       String?
+  task         Task?           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  assignmentId String?
+  assignment   TaskAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  botId        String
+  bot          Bot             @relation(fields: [botId], references: [id], onDelete: Cascade)
+  status       TaskStatus      @default(RUNNING)
+  isDemo       Boolean         @default(false)
+  input        String
+  output       String?
+  logs         Json            @default("[]")
+  tokensIn     Int             @default(0)
+  tokensOut    Int             @default(0)
+  error        String?
+  startedAt    DateTime        @default(now())
+  finishedAt   DateTime?
+
+  @@index([taskId])
+  @@index([botId])
+}
+
+model BotMemory {
+  id        String   @id @default(cuid())
+  botId     String
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([botId, userId, key])
+}
+
+model KnowledgeDocument {
+  id        String   @id @default(cuid())
+  botId     String
+  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filename  String
+  mimeType  String
+  sizeBytes Int
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([botId])
+}
+
+model APIConfiguration {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider     Provider
+  label        String
+  /// AES-256-GCM payload (see apps/web/src/lib/crypto.ts). Never returned to clients.
+  encryptedKey String
+  keyHint      String
+  baseUrl      String?
+  createdAt    DateTime @default(now())
+
+  bots Bot[]
+
+  @@unique([userId, provider, label])
+}
+
+model UsageAnalytics {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  botId     String?
+  bot       Bot?     @relation(fields: [botId], references: [id], onDelete: SetNull)
+  provider  Provider
+  model     String
+  tokensIn  Int      @default(0)
+  tokensOut Int      @default(0)
+  isDemo    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String
+  entity    String?
+  entityId  String?
+  meta      Json     @default("{}")
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([action])
+}
